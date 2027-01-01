@@ -57,6 +57,38 @@ def busy():
         return any(x in tasks for x in [b'"dota2.exe"',b'"obs64.exe"',b'"obs32.exe"'])
     except Exception:return True
 
+def queue(d):
+    src=getsrc(d['id'])
+    if d.get('test') or d.get('remote'):raise ValueError('Тесты и API доступны только при ручном запуске')
+    task=dict(id=src['id'],config=d['config'],name=src['name'])
+    with lock:
+        q=state.setdefault('queue',[])
+        if task not in q:q.append(task)
+        commit()
+    wake.set()
+
+def schedule():
+    while True:
+        with lock:
+            q=state.get('queue',[])
+            if q and job.status!='running' and not (q[0].get('automatic') and busy()):
+                try:start(q[0],True)
+                except Exception as exc:
+                    logging.exception('Queue')
+                    job.status='error';job.message=str(exc)
+                    q.pop(0);commit()
+        time.sleep(1)
+
+def previews(clean=False):
+    size=0
+    for p in DATA.glob('*/*'):
+        if re.fullmatch('[a-f0-9]{16}',p.parent.name) and re.fullmatch(r'(view-\d+\.mp4|track-\d+-\d+\.m4a|thumb-[0-9.]+\.jpg)',p.name):
+            try:
+                size+=p.stat().st_size
+                if clean:p.unlink()
+            except OSError:continue
+    return size
+
 def watch():
     while True:
         try:
@@ -72,9 +104,9 @@ def watch():
                                     state.setdefault('pending',[]).append(r['id'])
                                     commit()
                         except Exception:logging.exception('OBS')
-                if state.get('pending') and state.get('auto') and job.status!='running' and not busy():
+                if state.get('pending') and state.get('auto') and not state.get('queue') and job.status!='running' and not busy():
                     data=dict(id=state['pending'][0],config=state['prefs'].get('analysis',{}))
-                    start(data)
+                    start(dict(data,automatic=True))
                     with lock:
                         state['pending'].pop(0);commit()
         except Exception:logging.exception('Folder')
@@ -94,7 +126,7 @@ def fail(j,e):
         j.message=str(e) or type(e).__name__
         j.status='error'
         logging.exception('Job')
-def start(d):
+def start(d,queued=False):
     src=getsrc(d['id']); test=d.get('test')
     s={**DEFAULT,**d['config']}
     if s['model'] not in ('turbo','small'):raise ValueError('Модель не найдена')
@@ -102,6 +134,12 @@ def start(d):
         if not 0<=s[key]<len(src['audio']):s[key]=0
     check=reviewer(d['remote']) if d.get('remote') else None
     j=begin('test' if test else 'analysis',src['name'])
+    j.started=time.time()
+    if not queued and not test and not check:
+        with lock:
+            state.setdefault('queue',[]).insert(0,dict(id=src['id'],name=src['name'],config=s,automatic=d.get('automatic',False)))
+            commit()
+        queued=True
     def worker():
         try:
             r=analyze(j,src,s,*(test or []),review=check)
@@ -113,6 +151,11 @@ def start(d):
             j.message='Найдено клипов — '+str(len(r['clips']))
             j.progress=100;j.status='done'
         except Exception as e:fail(j,e)
+        finally:
+            if queued:
+                with lock:
+                    if state.get('queue') and state['queue'][0]['id']==src['id']:state['queue'].pop(0)
+                    commit()
     threading.Thread(target=worker,daemon=True).start()
 
 def action(op,d):
@@ -120,8 +163,17 @@ def action(op,d):
     last=time.time()
     if op=='state':
         with lock:return dict(**state,defaults=DEFAULT,ws=wsport,exportPath=state.get('out') or str(ROOT/'Экспорт'))
+    if op=='queue':queue(d);return {}
+    if op=='clearQueue':
+        with lock:
+            state['queue']=state.get('queue',[])[:1] if job.status=='running' and job.kind=='analysis' else []
+            commit()
+        return {}
+    if op=='cache':
+        if job.status=='running':raise ValueError('Дождитесь окончания обработки')
+        return dict(mb=round(previews(d.get('clean'))/1048576,1))
     if op=='status':
-        return dict(**vars(job),records=len(state['records']),pending=len(state.get('pending',[])))
+        return dict(**vars(job),waiting=[item['name'] for item in state.get('queue',[])],records=len(state['records']),pending=len(state.get('pending',[])))
     if op=='control':
         if d['mode']=='cancel':job.cancel=True
         else:job.paused=not job.paused
@@ -138,10 +190,14 @@ def action(op,d):
             return dict(path=chosen)
         return dict(items=[add(path,kind=='cam') for path in chosen])
     elif op=='import':return add(d['path'].strip().strip('"'))
-    elif op=='start':start(d)
+    elif op=='start':
+        with lock:
+            if job.status=='running' or state.get('queue'):queue(d)
+            else:start(d)
     elif op=='preview':return preview(getsrc(d['id']),d['time'],d['tracks'],d.get('force',False))
     elif op=='remove':
         with lock:
+            if any(q['id']==d['id'] for q in state.get('queue',[])):raise ValueError('Запись в очереди')
             state['records']=[r for r in state['records'] if r['id']!=d['id']]
             state.setdefault('hidden',[]).append(d['id'])
             state['results'].pop(d['id'],None)
@@ -266,7 +322,9 @@ def main():
     url='http://'+host+'/'+TOKEN+'/'
     threading.Thread(target=ws.serve_forever,daemon=True).start()
     threading.Thread(target=http.serve_forever,daemon=True).start()
-    if not testing:threading.Thread(target=watch,daemon=True).start()
+    if not testing:
+        threading.Thread(target=schedule,daemon=True).start()
+        threading.Thread(target=watch,daemon=True).start()
     save(DATA/('test.json' if testing else 'session.json'),dict(url=url))
     last=time.time()
     if not testing:browser(url)
