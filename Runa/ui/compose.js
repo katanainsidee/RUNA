@@ -28,7 +28,11 @@ function plans(r,c){
     if(h-l<keep+.73||l<=p||h>=r.end||l<r.peak&&r.peak<h)continue;
     out.push([p,l+keep*.5]);p=h-keep*.5;
  }
- out.push([p,r.end]);return out;
+ out.push([p,r.end]);
+ for(const [a,b] of r.cuts||[]){
+  out=out.flatMap(([l,h])=>[[l,Math.min(h,a)],[Math.max(b,l),h]]).filter(([l,h])=>h-l>=.12)
+ }
+ return out.length?out:[[r.start,r.end]];
 }
 function timeline(r,c,t){
  const sections=plans(r,c);let duration=0,pos=0;
@@ -105,7 +109,13 @@ function composition(ctx,src,cam,t,r,c){
     ctx.save();ctx.filter='blur('+(c.blur*scale)+'px)';ctx.drawImage(scratch,-120,-176,1320,2272);ctx.restore();
     ctx.fillStyle='rgba(5,8,14,'+c.dim/100+')';ctx.fillRect(0,0,1080,1920);
  }
- const dt=t-r.peak,zoom=1+c.zoom/100*Math.exp(-dt*dt/1.05);
+ const dt=t-r.peak;
+ let zoom=1+c.zoom/100*Math.exp(-dt*dt/1.05);
+ const keys=r.keys||[];
+ if(keys.length){
+  const next=keys.find(k=>k[0]>=t)||keys.at(-1),prev=keys.findLast(k=>k[0]<=t)||keys[0];
+  zoom=1+(prev[1]+(next[1]-prev[1])*clamp((t-prev[0])/(next[0]-prev[0]||1),0,1))/100
+ }
  const f=(r.focus||[.5,.5]).map(x=>.5+(x-.5)*Math.min(1,(zoom-1)*8));
  if(c.tracking&&r.track?.length&&c.game.fit==='cover'){
     let u=clamp((t-r.track[0][0])*4,0,r.track.length-1),i=Math.floor(u);

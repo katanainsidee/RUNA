@@ -6,7 +6,7 @@ function mark(){if(!editor)return;const e=editor;e.undo.push(snapshot(e));if(e.u
 function saveEdit(e=editor){
  if(!e)return;clearTimeout(writeTimer);
  if(e.clean){delete db.edits[e.r.id]}else{
- const {start,end,words}=e.r;db.edits[e.r.id]=copy({start,end,words,design:e.c})}
+ const {start,end,words,cuts,keys}=e.r;db.edits[e.r.id]=copy({start,end,words,cuts,keys,design:e.c})}
  persist('edits')
 }
 function edited(refresh=false){
@@ -37,11 +37,14 @@ async function openEditor(r){
  e.t=clamp(r.peak,e.r.start+.1,e.r.end-.1);
  main.innerHTML='<header class="editbar"><div class="line">'+btn('exitEdit','','back','plain','К нарезкам')+'<h2>Редактор</h2>'+badge(r.cat)+'<small>'+esc(rec.name)+'</small></div><div class="line">'+btn('undo','','undo','plain','Отменить · Ctrl + Z')+btn('redo','','redo','plain','Вернуть · Ctrl + Y')+btn('clearEdit','','reset','plain','Сбросить клип')+btn('applyAll','Для всех','grid','')+btn('export','Экспорт','down','primary')+'</div></header>'+
  '<div class="studio"><aside class="tools"><h4>Слои</h4><div id="layers"></div><h4>Монтаж</h4><div id="tools"></div><div class="why"><div class="line">'+(r.score==null?'':icon('star',16)+r.score+' / 100')+'</div>'+esc(r.reason)+'</div></aside>'+
- '<div class="stage"><div class="safe line">'+icon('shield',17)+'<select id="safe">'+opt([['none','Безопасные зоны'],['tiktok','TikTok'],['shorts','Shorts'],['reels','Reels']],e.safe)+'</select>'+btn('full','','eye','plain','Скрыть рамки')+'</div><div class="canvasarea"><canvas id="canvas" width="720" height="1280"></canvas><div id="loading">Загрузка кадра…</div></div>'+
- '<div class="transport"><div class="row">'+btn('play','','play','circle','Пробел')+'<span id="time"></span><small id="duration"></small>'+btn('sample','5 сек','play','','Тест эффекта у события')+'</div><input id="seek" type="range" min="0" step=".001"><div class="row trim"><label>От <input id="left"></label>'+btn('at:left','','back','plain','Начать с курсора')+btn('at:right','','arrow','plain','Закончить на курсоре')+'<label>До <input id="right"></label></div></div></div>'+
+ '<div class="stage"><div class="safe line">'+icon('shield',17)+'<select id="safe">'+opt([['none','Безопасные зоны'],['tiktok','TikTok'],['shorts','Shorts'],['reels','Reels']],e.safe)+'</select>'+btn('fullscreen','','hud','plain','На весь экран')+btn('full','','eye','plain','Скрыть рамки')+'</div><div class="canvasarea"><canvas id="canvas" width="720" height="1280"></canvas><div id="loading">Загрузка кадра…</div></div>'+
+ '<div class="transport"><div class="row">'+btn('play','','play','circle','Пробел')+'<span id="time"></span><small id="duration"></small>'+btn('sample','5 сек','play','','Тест эффекта у события')+'</div><canvas id="wave" width="1000" height="70"></canvas><input id="seek"  type="range" min="0" step=".001"><div class="row trim"><label>От <input id="left"></label>'+btn('at:left','','back','plain','Начать с курсора')+btn('at:right','','arrow','plain','Закончить на курсоре')+'<label>До <input id="right"></label></div></div></div>'+
  '<aside class="inspector"></aside></div>';
  e.canvas=$('#canvas');e.ctx=e.canvas.getContext('2d',{alpha:false});
  $('#safe').onchange=ev=>{e.safe=ev.target.value;draw()};
+ $('#wave').onpointerdown=ev=>{
+   pause();const r=e.r;let x=pos(ev,$('#wave'))[0];seek(r.start+x*(r.end-r.start))
+ };
  $('#seek').oninput=ev=>{pause();seek(+ev.target.value)};
  for(const id of ['left','right'])$('#'+id).onchange=ev=>trim(id,numtime(ev.target.value));
  e.canvas.onpointerdown=grab;e.canvas.onpointermove=move;e.canvas.onpointerup=drop;e.canvas.onpointercancel=drop;
@@ -113,6 +116,17 @@ function updateBar(){
  s.min=r.start;s.max=r.end;s.value=e.t;
  s.style.setProperty('--pos',(e.t-r.start)/(r.end-r.start)*100+'%');
  $('#time').textContent=tc(e.t,true);
+ const wave=$('#wave'),g=wave.getContext('2d'),X=t=>(t-r.start)*1000/(r.end-r.start);
+ g.clearRect(0,0,1000,70);
+ g.fillStyle='#748192';
+ const samples=r.wave||[];
+ for(let i=0;i<samples.length;i++){
+   const h=clamp(60+samples[i],1,48);g.fillRect(X(e.original.start+i*.5),30-h/2,Math.max(1,X(r.start+.5)-2),h)
+ }
+ g.fillStyle='#9ecb79';for(const w of r.words)g.fillRect(X(w.s),57,Math.max(1,X(w.e)-X(w.s)-1),10);
+ g.fillStyle='#ec885a99';for(const [a,b] of r.cuts||[])g.fillRect(X(a),0,X(b)-X(a),70);
+ g.fillStyle='#bc92ff';for(const [t] of r.keys||[])g.fillRect(X(t)-5,0,10,15)
+ g.fillStyle='#fff';g.fillRect(X(e.t),0,3,70);
  const info=timeline(r,e.c,e.t);$('#duration').textContent=info.duration.toFixed(1)+' с · '+e.c.fps+' FPS';
  for(const id of ['left','right'])if(document.activeElement!==$('#'+id))$('#'+id).value=tc(id==='left'?r.start:r.end,true)
 }
@@ -140,6 +154,16 @@ async function play(until){
  tick()
 }
 act.play=()=>play();act.sample=()=>{let e=editor;pause();seek(clamp(e.r.peak-2.5,e.r.start,e.r.end-5));return play(e.t+5)};
+act.cutStart=()=>{editor.cutAt=editor.t;renderInspector()};
+act.cutEnd=()=>{
+ const e=editor,r=e.r,a=e.cutAt,b=e.t;
+ if(a==null||b-a<.15||a-r.start<.15||r.end-b<.15||(r.cuts||[]).some(([x,y])=>a<y&&b>x))throw Error('Выберите непересекающийся интервал внутри клипа');
+ mark();(r.cuts??=[]).push([a,b]);e.cutAt=null;edited();renderInspector()
+};
+act.resetCuts=()=>{mark();editor.r.cuts=[];editor.cutAt=null;edited();renderInspector()};
+act.keyAdd=()=>{mark();const r=editor.r,t=+editor.t.toFixed(3);r.keys=[...(r.keys||[]).filter(k=>k[0]!==t),[t,clamp(+$('#keyScale').value,0,90)]].sort((a,b)=>a[0]-b[0]);edited();renderInspector()};
+act.keyClear=()=>{mark();editor.r.keys=[];edited();renderInspector()};
+act.fullscreen=()=>document.fullscreenElement?document.exitFullscreen():$('.stage').requestFullscreen();
 act.full=()=>{editor.noGuides=!editor.noGuides;draw()};
 act.applyAll=()=>{
  const c=copy(editor.c);
@@ -261,7 +285,7 @@ function renderInspector(){
    const tracks=e.s.audio.map((n,i)=>[i,(i+1)+' · '+n]);
    out=tracks.length?sel('gameTrack','Игра',tracks)+sel('micTrack','Микрофон',tracks)+ctrl('gv',c.gameTrack===c.micTrack?'Общая громкость, %':'Громкость игры, %',0,200)+(c.gameTrack!==c.micTrack?ctrl('mv','Громкость голоса, %',0,200):'<p>Одна дорожка. Раздельная регулировка доступна при разных источниках.</p>'):'<p>В записи нет аудио.</p>'
  }else if(k==='star'){
-   out=ctrl('tracking','Слежение за HP, %',0,100)+'<p>Для новых хайлайтов в режиме «Заполнить область». Возможен переход к союзнику.</p>'+ctrl('zoom','Зум в момент события, %',0,38)+ctrl('fade','Затемнение на стыках, с',0,1,.05)+ctrl('trim','Удаление пауз, %',0,100)+'<p>Только тихие паузы в разборах, без активных сцен. В юморе и хайлайтах паузы сохраняются.</p>'+ctrl('blur','Размытие фона',0,90)+ctrl('dim','Затемнение фона',0,100)
+   out='<h4>Монтаж по курсору</h4><div class="pair">'+btn('cutStart',e.cutAt==null?'Отметить от':tc(e.cutAt,true))+btn('cutEnd','Вырезать до')+'</div>'+btn('resetCuts','Вернуть все отрезки','reset','wide')+'<p>Красным отмечены вырезы. Клик по шкале перемещает курсор.</p><div class="line"><input id="keyScale" type="number" min="0" max="90" value="15">'+btn('keyAdd','Зум, %','plus')+'</div><p>'+(e.r.keys||[]).map(([t,v])=>tc(t,true)+' · '+v+'%').join(' / ')+'</p>'+btn('keyClear','Убрать ключи зума','reset','wide')+ctrl('tracking','Слежение за HP, %',0,100)+'<p>Для новых хайлайтов в режиме «Заполнить область». Возможен переход к союзнику.</p>'+ctrl('zoom','Зум в момент события, %',0,38)+ctrl('fade','Затемнение на стыках, с',0,1,.05)+ctrl('trim','Удаление пауз, %',0,100)+'<p>Только тихие паузы в разборах, без активных сцен. В юморе и хайлайтах паузы сохраняются.</p>'+ctrl('blur','Размытие фона',0,90)+ctrl('dim','Затемнение фона',0,100)
  }else{
    out=sel('width','Размер',[[1080,'1080 × 1920'],[720,'720 × 1280'],[540,'540 × 960']])+sel('fps','FPS',[24,25,30,50,60])+sel('quality','Качество',[[10,'Компактное'],[18,'Высокое'],[32,'Максимум']])+btn('pick:out','Папка экспорта','records','wide')+'<p>'+esc(db.exportPath)+'</p>'
  }
