@@ -185,3 +185,5 @@ textarea{width:100%;height:160px;background:#111317;border:1px solid #474a51;col
 #wave{display:block;width:100%;height:34px;background:#171b20;cursor:crosshair;margin-top:6px;border-radius:4px}#keyScale{width:85px}.stage:fullscreen{height:100vh;width:100vw}
 
 .pickclip{position:absolute;top:12px;right:12px;height:28px;width:28px;padding:0;background:#111b;color:#aaa}.pickclip.picked{background:var(--green);color:black}#shelf{margin-bottom:10px;height:31px}#hits{max-width:620px;max-height:54vh;overflow:auto}#hits button{height:auto;white-space:normal;display:block;text-align:left;padding:10px;margin-top:8px;width:100%}#query{width:100%}.cardbottom{gap:4px}.cardbottom small{flex:1}
+
+.coverbox{display:grid;grid-template-columns:220px minmax(240px,350px);gap:20px}#poster{width:100%}#post{margin-top:8px}

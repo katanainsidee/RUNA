@@ -86,7 +86,8 @@ act.saveLabel=id=>{db.labels??={};if($('#tag').value)db.labels[id]=$('#tag').val
 act.batch=async()=>{
  if(!batch.size)return toast('Выберите клипы галочками на карточках');
  const ids=[...batch];if(!confirm('Экспортировать выбранные клипы ('+ids.length+')?'))return;
- for(let id of ids){if(!row(id))continue;await act.quick(id);batch.delete(id)}
+ const items=ids.filter(id=>row(id)).map(id=>{const r=row(id),e=db.edits[id];return [copy({...r,...e}),valid(r,e?.design)]});
+ for(const [r,c] of items){await launch(r,c);batch.delete(r.id)}
 };
 act.find=()=>{
  modal('Поиск по расшифровкам','<input id="query" placeholder="Слова из стрима"><div id="hits"></div>',btn('search','Найти','talk','primary'));

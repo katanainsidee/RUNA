@@ -35,7 +35,7 @@ async function openEditor(r){
  const original=copy(r),ed=db.edits[r.id],rec=srcOf(r.source);
  const e=editor={original,r:{...copy(r),...copy(ed||{})},s:rec,video:elementVideo(),camera:elementVideo(),audio:[],c:valid(r,ed?.design),clean:!ed,selected:'game',undo:[],redo:[],frame:0,t:r.peak,safe:'none',busy:false,gen:0,loaded:false};
  e.t=clamp(r.peak,e.r.start+.1,e.r.end-.1);
- main.innerHTML='<header class="editbar"><div class="line">'+btn('exitEdit','','back','plain','К нарезкам')+'<h2>Редактор</h2>'+badge(r.cat)+'<small>'+esc(rec.name)+'</small></div><div class="line">'+btn('undo','','undo','plain','Отменить · Ctrl + Z')+btn('redo','','redo','plain','Вернуть · Ctrl + Y')+btn('clearEdit','','reset','plain','Сбросить клип')+btn('applyAll','Для всех','grid','')+btn('export','Экспорт','down','primary')+'</div></header>'+
+ main.innerHTML='<header class="editbar"><div class="line">'+btn('exitEdit','','back','plain','К нарезкам')+'<h2>Редактор</h2>'+badge(r.cat)+'<small>'+esc(rec.name)+'</small></div><div class="line">'+btn('undo','','undo','plain','Отменить · Ctrl + Z')+btn('redo','','redo','plain','Вернуть · Ctrl + Y')+btn('clearEdit','','reset','plain','Сбросить клип')+btn('cover','','title','','Обложка и описание')+btn('applyAll','Для всех','grid','')+btn('export','Экспорт','down','primary')+'</div></header>'+
  '<div class="studio"><aside class="tools"><h4>Слои</h4><div id="layers"></div><h4>Монтаж</h4><div id="tools"></div><div class="why"><div class="line">'+(r.score==null?'':icon('star',16)+r.score+' / 100')+'</div>'+esc(r.reason)+'</div></aside>'+
  '<div class="stage"><div class="safe line">'+icon('shield',17)+'<select id="safe">'+opt([['none','Безопасные зоны'],['tiktok','TikTok'],['shorts','Shorts'],['reels','Reels']],e.safe)+'</select>'+btn('fullscreen','','hud','plain','На весь экран')+btn('full','','eye','plain','Скрыть рамки')+'</div><div class="canvasarea"><canvas id="canvas" width="720" height="1280"></canvas><div id="loading">Загрузка кадра…</div></div>'+
  '<div class="transport"><div class="row">'+btn('play','','play','circle','Пробел')+'<span id="time"></span><small id="duration"></small>'+btn('sample','5 сек','play','','Тест эффекта у события')+'</div><canvas id="wave" width="1000" height="70"></canvas><input id="seek"  type="range" min="0" step=".001"><div class="row trim"><label>От <input id="left"></label>'+btn('at:left','','back','plain','Начать с курсора')+btn('at:right','','arrow','plain','Закончить на курсоре')+'<label>До <input id="right"></label></div></div></div>'+
@@ -169,6 +169,27 @@ act.applyAll=()=>{
  const c=copy(editor.c);
  db.prefs.design=c;db.prefs.analysis.game=c.gameTrack;db.prefs.analysis.mic=c.micTrack;
  persist('prefs');toast('Шаблон применён ко всем клипам без индивидуальных правок')
+};
+act.cover=()=>{
+ const e=editor;pause();
+ const r=e.r,snippet=r.words.filter(w=>w.s>=r.start&&w.s<r.end).map(w=>w.t).join(' ').slice(0,200);
+ modal('Обложка и описание','<div class="coverbox"><canvas width="1080" height="1920" id="poster"></canvas><div><label>Заголовок<input id="headline" maxlength="64" value="'+esc(r.cat===3?'Момент из Dota 2':heading(r))+'"></label><label>Описание<textarea id="post">'+esc((snippet||r.reason)+'\n\n#Dota2 #Дота2')+'</textarea></label>'+btn('copyPost','Копировать текст','save')+'</div></div>',btn('saveCover','Скачать PNG','down','primary'));
+ const paint=()=>{
+ const g=$('#poster').getContext('2d'),c=copy(e.c);c.fade=0;c.title.show=false;
+ composition(g,e.video,e.camera,e.t,r,c);
+ g.font='900 70px "Segoe UI"';g.textAlign='center';g.fillStyle='#101317ee';
+ const lines=[];let line='';
+ for(let w of $('#headline').value.split(' ')){if(line&&g.measureText(line+' '+w).width>902){lines.push(line);line=''}line+=(line?' ':'')+w}
+ lines.push(line);
+ const y=520-lines.length*82;
+ g.fillRect(44,y-76,992,lines.length*82+38);
+ lines.forEach((v,i)=>{g.fillStyle=i===0?'#c1f87d':'white';g.fillText(v,540,y+i*82,910)})
+ };
+ $('#headline').oninput=paint;paint()
+};
+act.copyPost=async()=>{await navigator.clipboard.writeText($('#headline').value+'\\n\\n'+$('#post').value);$('#post').select()};
+act.saveCover=()=>{
+ const link=document.createElement('a');link.download='RUNA-'+Math.floor(editor.t)+'.png';link.href=$('#poster').toDataURL();link.click()
 };
 act.export=()=>{pause();return launch(copy(editor.r),copy(editor.c))};
 act.exitEdit=()=>go(fromTest?'process':'clips');
