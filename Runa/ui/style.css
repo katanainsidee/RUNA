@@ -179,3 +179,5 @@ dialog::backdrop{background:#050608a8}
 @media(max-width:1030px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.settings{grid-template-columns:1fr}.tabs{gap:12px}.rec{flex-wrap:wrap}.rec .grow{min-width:50%}.editbar{padding:0 8px}.editbar .line{gap:4px}.studio{grid-template-columns:155px 1fr 267px}.tools{padding:0 4px}.tool .plain:first-child{gap:5px;padding:0 5px}.tool button{padding:0 3px}.trim{gap:0}.trim label input{width:75px}.trim button{padding:0 3px}}
 @media(max-width:870px){body{grid-template-columns:63px 1fr}#rail{padding:6px}.brand{margin:15px auto 25px;font-size:0;gap:0}.foot,nav em{display:none}nav button{font-size:0;gap:0}.studio{grid-template-columns:46px 1fr 252px}.tool .plain:first-child{font-size:0;gap:0;padding:0;justify-content:center}.tool button:nth-child(2),.tools h4,.why,.editbar .badge{display:none}.tools{padding-top:16px}.tabs{gap:9px}.tabs button{font-size:12px}.editbar h2{font-size:15px}.inspector{padding-inline:12px}}
 
+
+textarea{width:100%;height:160px;background:#111317;border:1px solid #474a51;color:white;padding:12px;border-radius:8px}.word.uncertain input[data-item=t]{color:#ffcb73}

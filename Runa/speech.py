@@ -31,6 +31,32 @@ def align(words,audio,left):
                 w['e']=round(left+end*.02,3)
     return words
 
+def normalize_words(words,custom=''):
+    import re
+    mapping={'бкб':'БКБ','хп':'HP','тп':'ТП','рошан':'Рошан','аегис':'Аегис','шейкер':'Шейкер','морф':'Морф','инвокер':'Инвокер','спектра':'Спектра','пудж':'Пудж','мидлейн':'мидлейн','байбэк':'байбек','рампейдж':'Rampage'}
+    for line in custom.splitlines():
+        a,sep,b=line.partition('=')
+        if sep and a.strip() and b.strip():mapping[a.strip().casefold()]=b.strip()
+    result=[]
+    for i,raw in enumerate(words):
+        w=dict(raw)
+        text=w['t']
+        key=text.strip('.,?!…:;').casefold()
+        nearby=' '.join(z['t'] for z in words[max(0,i-3):i+4]).lower()
+        replacement=mapping.get(key)
+        if not replacement and key=='тавр' and re.search('бить|сломать|пушить',nearby):replacement='Тавер'
+        if not replacement and key=='скилл' and 'залутал' in nearby:replacement='килл'
+        if replacement:w['t']=replacement+text[len(key):]
+        if result:
+            prev=result[-1]
+            if (text.startswith('-') or (text.startswith(',') and text[1:].isdigit() and prev['t'].isdigit())) and w['s']-prev['e']<.18:
+                prev['t']+=text;prev['e']=max(prev['e'],w['e']);continue
+            if prev['e']>w['s']:
+                prev['e']=max(prev['s']+.01,w['s'])
+                w['s']=prev['e']
+        if w['e']>w['s']:result.append(w)
+    return result
+
 def transcribe(job,src,cache,a,b,mic=0,model='small',device='auto'):
     if not src['audio']:return []
     result=[]

@@ -7,7 +7,7 @@ const defaults={
  belt:layer(35,1410,1010,190,[.23,.84,.54,.16],'contain'),
  cam:{...layer(80,90,920,490,[0,0,.26,.26],'cover',false),radius:30,border:4},
  embedded:false,camSource:'',camOffset:0,
- title:{show:true,x:68,y:1180,w:838,h:170,size:72,font:'Arial Black',color:'#ffffff',active:'#c1f87d',stroke:9,line:'#101216',bounce:17,shift:0},
+ title:{mode:'phrase',censor:false,show:true,x:68,y:1180,w:838,h:170,size:72,font:'Arial Black',color:'#ffffff',active:'#c1f87d',stroke:9,line:'#101216',bounce:17,shift:0},
  zoom:7,fade:.18,trim:50,blur:36,dim:55,gameTrack:0,micTrack:0,gv:100,mv:100,width:1080,fps:60,quality:18
 };
 function factory(){
@@ -47,8 +47,12 @@ function phrase(words){
  return out
 }
 function drawText(ctx,u,t,words){
- const group=phrase(words).find(q=>t>=q[0].s&&t<q.at(-1).e+.09);
+ let group=phrase(words).find(q=>t>=q[0].s&&t<q.at(-1).e+.09);
  if(!group)return;
+ if(u.mode==='build')group=group.filter(w=>w.s<=t);
+ if(u.mode==='word')group=group.filter(w=>w.s<=t).slice(-1);
+ if(u.censor)group=group.map(w=>({...w,t:w.t.replace(/(^|[^а-яё])(бля[дт]|хуй|хуя|еба|пизд|нахуй|сука)[а-яё]*/gi,(_,p)=>p+'***')}));
+
  ctx.save();
  ctx.font='900 '+u.size+'px "'+u.font+'", Arial, sans-serif';
  ctx.textBaseline='middle';ctx.textAlign='center';ctx.lineJoin='round';

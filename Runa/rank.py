@@ -1,7 +1,7 @@
 from foundation import *
 import re,collections,math,bisect
 from features import sound,scan
-from speech import transcribe
+from speech import transcribe,normalize_words
 from meaning import similarities
 
 DEFAULT=dict(weights=[100,100,100],minimum=14,maximum=55,threshold=76,limit=8,before=3,after=2,model='turbo',device='auto',mic=0,game=0)
@@ -218,6 +218,7 @@ def analyze(job,src,s,a=0,b=None,review=None):
     G=sound(job,src,cache,a,b,s['game'])
     M=G if s['mic']==s['game'] else sound(job,src,cache,a,b,s['mic'])
     W=transcribe(job,src,cache,a,b,s['mic'],s['model'],s['device'])
+    W=normalize_words(W,s.get('dictionary',''))
     job.report('Поиск кандидатов',73)
     ctx=Context(a,b,V,G,M,W)
     candidates=list(ctx.candidates())
