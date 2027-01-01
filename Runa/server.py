@@ -1,0 +1,283 @@
+from foundation import *
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import urllib.parse,webbrowser,traceback,secrets,ctypes,logging,re,mimetypes
+from rank import DEFAULT,analyze
+from media import reviewer,deliver,preview,thumb
+from websockets.sync.server import serve
+TOKEN=secrets.token_urlsafe(27)
+LIB=DATA/'library.json'
+lock=threading.RLock()
+state=read(LIB,dict(records=[],results={},edits={},presets={},prefs={},folder='',auto=False))
+if '--test' in sys.argv:
+    LIB=DATA/'test-library.json'
+job=Job()
+job.status='idle';job.kind='';job.message='';job.test=None
+last=time.time()
+def commit():
+    with lock:save(LIB,state)
+def getsrc(id):
+    rec=next((x for x in state['records']+state.get('cams',[]) if x['id']==id),None)
+    if not rec or not Path(rec['path']).is_file():raise ValueError('Файл недоступен. Проверьте путь к записи.')
+    if identify(rec['path'])!=id:raise ValueError('Файл изменился. Импортируйте запись заново.')
+    return rec
+def add(path,cam=False):
+    if Path(path).suffix.lower() not in ['.mp4','.mkv','.mov','.m4v']:raise ValueError('Выберите MP4 или MKV')
+    rec=inspect_file(path)
+    with lock:
+        dest=state.setdefault('cams' if cam else 'records',[])
+        if rec['id'] not in [r['id'] for r in dest]:
+            dest.insert(0,rec)
+            commit()
+    return rec
+def pick(kind):
+    import tkinter as tk
+    from tkinter import filedialog
+    root=tk.Tk()
+    root.withdraw()
+    root.attributes('-topmost',True)
+    opts=dict(parent=root,title='RUNA • Выберите папку' if kind in ('folder','out') else 'RUNA • Импорт видео')
+    try:
+        if kind in ('folder','out'):return filedialog.askdirectory(**opts)
+        return list(filedialog.askopenfilenames(**opts,filetypes=[('Видео','*.mp4 *.mkv *.mov *.m4v')]))
+    finally:root.destroy()
+
+def stable(p):
+    if p.suffix.lower() not in ('.mkv','.mp4') or time.time()-p.stat().st_mtime<45:return False
+    if os.name=='nt':
+        import _winapi
+        try:
+            h=_winapi.CreateFile(str(p),0x80000000,1,0,3,128,0)
+            _winapi.CloseHandle(h)
+        except OSError:return False
+    return True
+
+def busy():
+    try:
+        tasks=subprocess.check_output([os.path.join(os.environ['SystemRoot'],'System32','tasklist.exe'),'/fo','csv','/nh'],creationflags=FLAGS,timeout=10,stderr=subprocess.DEVNULL).lower()
+        return any(x in tasks for x in [b'"dota2.exe"',b'"obs64.exe"',b'"obs32.exe"'])
+    except Exception:return True
+
+def watch():
+    while True:
+        try:
+            directory=state.get('folder')
+            if directory and Path(directory).is_dir():
+                known={r['id'] for r in state['records']}
+                for p in sorted(Path(directory).iterdir(),key=lambda x:x.stat().st_mtime,reverse=True):
+                    if stable(p) and identify(p) not in known and identify(p) not in state.get('hidden',[]):
+                        try:
+                            r=add(p)
+                            if r['mtime']>state.get('watchStart',time.time()) and state.get('auto'):
+                                with lock:
+                                    state.setdefault('pending',[]).append(r['id'])
+                                    commit()
+                        except Exception:logging.exception('OBS')
+                if state.get('pending') and state.get('auto') and job.status!='running' and not busy():
+                    data=dict(id=state['pending'][0],config=state['prefs'].get('analysis',{}))
+                    start(data)
+                    with lock:
+                        state['pending'].pop(0);commit()
+        except Exception:logging.exception('Folder')
+        for _ in range(15):
+            if wake.wait(1):wake.clear();break
+wake=threading.Event()
+def begin(kind,name):
+    global job
+    with lock:
+        if job.status=='running':raise ValueError('Уже выполняется задача')
+        job=Job();job.status='running';job.kind=kind;job.message=name;job.test=None
+        return job
+def fail(j,e):
+    if isinstance(e,Cancelled) or j.cancel:
+        j.status='cancelled';j.message='Задача отменена'
+    else:
+        j.message=str(e) or type(e).__name__
+        j.status='error'
+        logging.exception('Job')
+def start(d):
+    src=getsrc(d['id']); test=d.get('test')
+    s={**DEFAULT,**d['config']}
+    if s['model'] not in ('turbo','small'):raise ValueError('Модель не найдена')
+    for key in ('mic','game'):
+        if not 0<=s[key]<len(src['audio']):s[key]=0
+    check=reviewer(d['remote']) if d.get('remote') else None
+    j=begin('test' if test else 'analysis',src['name'])
+    def worker():
+        try:
+            r=analyze(j,src,s,*(test or []),review=check)
+            j.check()
+            if test:j.test=r
+            else:
+                with lock:
+                    state['results'][src['id']]=r;commit()
+            j.message='Найдено клипов — '+str(len(r['clips']))
+            j.progress=100;j.status='done'
+        except Exception as e:fail(j,e)
+    threading.Thread(target=worker,daemon=True).start()
+
+def action(op,d):
+    global last
+    last=time.time()
+    if op=='state':
+        with lock:return dict(**state,defaults=DEFAULT,ws=wsport,exportPath=state.get('out') or str(ROOT/'Экспорт'))
+    if op=='status':
+        return dict(**vars(job),records=len(state['records']),pending=len(state.get('pending',[])))
+    if op=='control':
+        if d['mode']=='cancel':job.cancel=True
+        else:job.paused=not job.paused
+    elif op=='pick':
+        kind=d['kind'];chosen=pick(kind)
+        if not chosen:return {}
+        if kind in ('folder','out'):
+            with lock:
+                state[kind]=chosen
+                if kind=='folder':
+                    state.update(pending=[],watchStart=time.time(),hidden=[],auto=True)
+                    wake.set()
+                commit()
+            return dict(path=chosen)
+        return dict(items=[add(path,kind=='cam') for path in chosen])
+    elif op=='import':return add(d['path'].strip().strip('"'))
+    elif op=='start':start(d)
+    elif op=='preview':return preview(getsrc(d['id']),d['time'],d['tracks'],d.get('force',False))
+    elif op=='remove':
+        with lock:
+            state['records']=[r for r in state['records'] if r['id']!=d['id']]
+            state.setdefault('hidden',[]).append(d['id'])
+            state['results'].pop(d['id'],None)
+            state['pending']=[x for x in state.get('pending',[]) if x!=d['id']]
+            commit()
+    elif op=='save':
+        with lock:
+            for k in ('presets','edits','prefs','auto','folder'):
+                if k in d:
+                    if k=='folder' and d[k]!='':raise ValueError()
+                    state[k]=d[k]
+            if not state['folder']:state['pending']=[]
+            commit()
+    elif op=='reveal':
+        p=Path(state.get('out') or ROOT/'Экспорт')
+        p.mkdir(exist_ok=True,parents=True)
+        subprocess.Popen(['explorer.exe',str(p)],creationflags=FLAGS)
+    else:raise ValueError(op)
+    return {}
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*a):pass
+    def headers_out(self,mime,n,status=200,extra={}):
+        self.send_response(status)
+        self.send_header('Content-Type',mime)
+        self.send_header('Content-Length',str(n))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:"+str(wsport)+"; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'")
+        for k,v in extra.items():self.send_header(k,str(v))
+        self.end_headers()
+    def emit(self,obj,status=200):
+        b=json.dumps(obj,ensure_ascii=False).encode()
+        self.headers_out('application/json; charset=utf-8',len(b),status)
+        self.wfile.write(b)
+    def parse(self):
+        if self.headers.get('Host')!=host or not self.path.startswith('/'+TOKEN+'/'):raise ValueError('Недоступно')
+        return urllib.parse.urlsplit(self.path[len(TOKEN)+2:])
+    def do_POST(self):
+        try:
+            q=self.parse()
+            if self.headers.get('Origin') not in [None,'http://'+host] or self.headers.get('X-Runa')!='1':raise ValueError('Доступ запрещён')
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<16000000:raise ValueError('Размер запроса')
+            self.emit(action(q.path,json.loads(self.rfile.read(n))))
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
+        except Exception as e:self.emit(dict(error=str(e)),400)
+    def do_GET(self):
+        try:
+            q=self.parse()
+            args=dict(urllib.parse.parse_qsl(q.query))
+            if q.path=='thumbnail':
+                src=getsrc(args['id'])
+                t=min(src['duration']-.01,max(0,float(args['t'])))
+                cache=DATA/src['id'];cache.mkdir(exist_ok=True)
+                file=cache/f'thumb-{t:.2f}.jpg'
+                if not file.exists():file.write_bytes(thumb(src,t))
+            elif q.path=='media':
+                src=getsrc(args['id']);name=args['file']
+                if name=='original':file=Path(src['path'])
+                elif re.fullmatch(r'(view-\d+\.mp4|track-\d+-\d+\.m4a)',name):file=DATA/src['id']/name
+                else:raise ValueError()
+            elif q.path in ['','index.html','ui.js','style.css','compose.js','editor.js','logo.svg']:file=ROOT/'ui'/(q.path or 'index.html')
+            else:return self.send_error(404)
+            length=file.stat().st_size
+            header=self.headers.get('Range','')
+            match=re.match(r'bytes=(\d+)-(\d*)',header)
+            mime={'.js':'text/javascript','.m4a':'audio/mp4','.mp4':'video/mp4'}.get(file.suffix.lower(),mimetypes.guess_type(str(file))[0] or 'application/octet-stream')
+            l,r=0,length-1
+            extra={'Accept-Ranges':'bytes'}
+            if match:
+                l=int(match[1]);r=min(r,int(match[2] or r))
+                if l>r:return self.send_error(416)
+                extra['Content-Range']=f'bytes {l}-{r}/{length}'
+            with file.open('rb') as f:
+                self.headers_out(mime,r-l+1,206 if match else 200,extra)
+                f.seek(l);n=r-l+1
+                while n>0:
+                    buf=f.read(min(n,256*1024))
+                    if not buf:break
+                    self.wfile.write(buf);n-=len(buf)
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
+        except Exception:self.send_error(404)
+def render(ws):
+    if ws.request.path!='/'+TOKEN:return
+    j=None
+    try:
+        d=json.loads(ws.recv(timeout=20))
+        src=getsrc(d['id']);cam=getsrc(d['cam']) if d.get('cam') else None
+        j=begin('export',src['name'])
+        out=deliver(ws,j,src,cam,d['cfg'],d['spans'],Path(state.get('out') or ROOT/'Экспорт'))
+        j.message=out;j.progress=100;j.status='done'
+        ws.send(json.dumps(dict(path=out)))
+    except Exception as e:
+        if j:fail(j,e)
+        with contextlib.suppress(Exception):ws.send(json.dumps(dict(error=j.message if j else str(e))))
+def browser(url):
+    for base,name in [('ProgramFiles(x86)','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Google/Chrome/Application/chrome.exe'),('ProgramFiles','Microsoft/Edge/Application/msedge.exe')]:
+        exe=Path(os.environ.get(base,''))/name
+        if exe.exists():
+            subprocess.Popen([str(exe),'--app='+url,'--window-size=1440,940','--no-first-run','--disable-background-timer-throttling','--user-data-dir='+str(DATA/'window')],creationflags=FLAGS)
+            return
+    webbrowser.open(url)
+def main():
+    global wsport,host,last
+    logging.basicConfig(filename=DATA/'log.txt',encoding='utf-8',level=logging.WARNING)
+    testing='--test' in sys.argv
+    if not testing:
+        import msvcrt
+        handle=(DATA/'lock').open('a+b')
+        handle.seek(0)
+        try:msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError:
+            existing=read(DATA/'session.json',{}).get('url','')
+            if re.fullmatch(r'http://127\.0\.0\.1:\d+/[\w-]+/',existing):browser(existing)
+            return
+    http=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    host='127.0.0.1:'+str(http.server_port)
+    ws=serve(render,'127.0.0.1',0,origins=['http://'+host],compression=None,max_size=32*1024**2,ping_interval=None)
+    wsport=ws.socket.getsockname()[1]
+    url='http://'+host+'/'+TOKEN+'/'
+    threading.Thread(target=ws.serve_forever,daemon=True).start()
+    threading.Thread(target=http.serve_forever,daemon=True).start()
+    if not testing:threading.Thread(target=watch,daemon=True).start()
+    save(DATA/('test.json' if testing else 'session.json'),dict(url=url))
+    last=time.time()
+    if not testing:browser(url)
+    while testing or time.time()-last<110 or job.status=='running':
+        if not testing and time.time()-last>120 and job.paused:job.cancel=True
+        time.sleep(2)
+
+if __name__=='__main__':
+    try:main()
+    except Exception as e:
+        (DATA/'startup.txt').write_text(traceback.format_exc(),encoding='utf-8')
+        if '--test' in sys.argv:raise
+        ctypes.windll.user32.MessageBoxW(0,str(e),'RUNA',16)
+
