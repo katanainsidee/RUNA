@@ -128,6 +128,11 @@ class Context:
         echo=len([p for p,v in collections.Counter(zip(tokens,tokens[1:])).items() if v>1 and sum(map(len,p))>7])
         fun=count(LAUGH); surprise=count(SURPRISE)
         action=''
+        signals={}
+        neighbors=[w for w in self.w[bisect.bisect_left(self.times,x-7):bisect.bisect_right(self.times,y+8)]]
+        context=' '.join(w['t'] for w in neighbors).casefold()
+        setup=bool(re.search(r'настрои|настро[йе]|донат|микрофон|модерац|зву[кч]|подписывай|описани[ие]|ссылк|стримлаб|вебк[ау]|автомод',context))
+        pay=bool(re.search(r'выжил|успел|убил|спас|забрал|хорош|залутал|камб[эе]к|затащ|получаем|сработал|отбил|выиграл|пронесло|спасибо',context))
         if fight:
             zone=self.v[self.at(t-6,t+6)]
             hp=zone[:,9]
@@ -135,8 +140,13 @@ class Context:
             involved=changes.sum()>0
             dying=any(hp[i-1]>.015 and np.max(hp[i:i+3])<.015 for i in range(1,len(hp)-2))
             rescue=any(.015<hp[i]<.14 and hp[i+3:i+9].max()>.39 and min(hp[i:i+4])>.01 for i in range(len(hp)-8))
-            if (not kills and not (count(PLAY) and n>=3 and visual>.57)) or visual<.21:return
-            if kills<2 and not count(PLAY) and wider<3 and not (involved and wider>1):return
+            personal=bool(changes[0] or changes[2])
+            after=self.v[self.at(t,t+5),9]
+            survived=bool(len(after)>2 and np.median(after[-3:])>.1 and not dying)
+            # Ignore a single-frame HUD switch or disappearing bar.
+            rescue=bool(rescue and survived and np.count_nonzero((hp>.01)&(hp<.15))>=2 and not zone[:,10].any())
+            if (not kills and not (count(PLAY) and n>=3 and visual>.57) and not rescue) or visual<.21:return
+            if kills<2 and not rescue and not count(PLAY) and wider<3 and not (involved and wider>1):return
             cat=0
             value=23+visual*24+game*12+min(3,kills)*8+min(3,wider-kills)*3+min(2,count(PLAY))*6+emphasis*8
             if not kills:value-=4
@@ -155,6 +165,15 @@ class Context:
                 reason+=' · резкая потеря HP'
                 action='Реакция на тимфайт' if n>=4 else 'Тимфайт с потерями'
                 if wider<3:value-=13
+            signals=dict(personal=personal,survived=survived,rescue=rescue,death=bool(dying),payoff=pay,chain=wider>=3,reaction=bool(n>=4 and count(PLAY)))
+            if dying:value-=7 if n>=4 and count(PLAY) else 15
+            if not involved and not pay and (np.ptp(hp)<.12 or np.median(after[-3:])<.025):value-=9
+            if personal and survived:value+=4
+            if pay and involved:value+=5
+            if rescue and visual>.55 and (pay or count(PLAY)):
+                value=max(value,74+visual*8+pay*5)
+                action='Уход на низком здоровье'
+            if not n and not involved and wider<3:return
         else:
             info=14+min(n,32)*.68+min(4,terms)*4+min(2,cause)*10+min(2,advice)*7+min(2,story)*9+confidence*7
             if n<12 or not (cause or advice or story) or (not terms and not story):info-=29
@@ -178,6 +197,15 @@ class Context:
                     info=max(info,47+min(18,n*.45)+min(12,(lesson-idle)*63))
                 if humor>.54 and humor-idle>.06 and n>=9 and (surprise or fun or echo):
                     joke=max(joke,44+min(15,(humor-idle)*80)+emphasis*14)
+            literal_laugh=bool(re.search(r'ха[ -]?ха|ахах|ору |рж[ау]|угар|смешно',z))
+            comic_repeat=bool(rep>=3 and (echo or surprise) and count(PLAY))
+            if setup and not literal_laugh: joke-=27;info-=12
+            if not (literal_laugh or comic_repeat or surprise>=2 or (fun and surprise)):joke-=17
+            if len(set(tokens))<n*.43 and not comic_repeat:joke-=12
+            if advice and cause and terms>=2 and n>=17:info+=5
+            if cause and not (pay or advice or story or terms>=2):info-=15
+            if confidence<.56:info-=9;joke-=9
+            signals=dict(payoff=pay,laughter=literal_laugh,repetition=comic_repeat,reasoning=bool(cause and terms),story=bool(story),reaction=bool(surprise))
             if info>=joke:
                 cat=1;value=info
                 reason='Объяснение решения' if cause else ('История из игры' if story else 'Разбор игровой ситуации')
@@ -192,7 +220,7 @@ class Context:
             peak=int(near.start+np.argmax(self.energy[near]))
         event=max(L,min(R,self.a+peak/2))
         return dict(start=L,end=R,peak=round(event,3),focus=[round(float(self.v[peak,4]/384),3),round(float(self.v[peak,5]/216),3)],cat=cat,
-            score=min(99,round(value)),reason=reason,quote=text,action=action,base=round(value,2))
+            signals=signals,score=min(99,round(value)),reason=reason,quote=text,action=action,base=round(value,2))
 def choose(rows,s):
     res=[]
     for r in sorted(rows,key=lambda x:x['base']*s['weights'][x['cat']],reverse=True):
@@ -229,6 +257,16 @@ def analyze(job,src,s,a=0,b=None,review=None):
         if i%10==0:job.report('Проверка контекста',81+8*i/len(candidates))
         row=ctx.score(*c,s)
         if row:rows.append(row)
+    # Compare overlapping windows before applying the threshold. A nearby
+    # camera jump should not outrank a confirmed event on the same fight.
+    for r in rows:
+        if r['cat']!=0:continue
+        region=ctx.v[ctx.at(r['peak']-3,r['peak']+4)]
+        if len(region)<4:continue
+        hp=region[:,9]
+        if np.max(hp[:4])>.12 and np.median(hp[-4:])<.015 and not r['signals']['death']:
+            r['base']-=10;r['score']=max(0,r['score']-10)
+            r['signals']['death']=True
     if review:rows=review(job,src,choose(rows,{**s,'threshold':45,'limit':min(18,s['limit']*2)}),W,s)
     job.report('Границы и повторы',98)
     clips=choose(rows,s)
