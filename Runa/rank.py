@@ -173,6 +173,12 @@ class Context:
             if rescue and visual>.55 and (pay or count(PLAY)):
                 value=max(value,74+visual*8+pay*5)
                 action='Уход на низком здоровье'
+            # The HUD may show a selected ally while the streamer is dead.
+            # Global score changes alone cannot prove personal involvement.
+            sustained_damage=bool(survived and np.min(hp)>.02 and hp.max()-np.median(hp[-3:])>.21 and not zone[:,10].any())
+            if not involved and not rescue and not count(PLAY) and not pay and not sustained_damage:
+                value-=11
+                reason+=' · личное участие не подтверждено'
             if not n and not involved and wider<3:return
         else:
             info=14+min(n,32)*.68+min(4,terms)*4+min(2,cause)*10+min(2,advice)*7+min(2,story)*9+confidence*7
@@ -199,9 +205,17 @@ class Context:
                     joke=max(joke,44+min(15,(humor-idle)*80)+emphasis*14)
             literal_laugh=bool(re.search(r'ха[ -]?ха|ахах|ору |рж[ау]|угар|смешно',z))
             comic_repeat=bool(rep>=3 and (echo or surprise) and count(PLAY))
+            shopping=bool(re.search(r'купить|покупа|предмет|сборк|билд|слот|скидк',z))
+            if shopping and not literal_laugh and not surprise>=2:
+                joke-=20
             if setup and not literal_laugh: joke-=27;info-=12
             if not (literal_laugh or comic_repeat or surprise>=2 or (fun and surprise)):joke-=17
             if len(set(tokens))<n*.43 and not comic_repeat:joke-=12
+            decision=bool(re.search(r'брать|покупа|скипнул|бер[еуё]т|собира|прокач|качать|билд|взял|брал',z))
+            rationale=bool(re.search(r'эконом|выгод|позволя|чтобы|потому|профит|вместо|раньше|за сч[её]т|понял идею',z))
+            if decision and rationale and terms>=2 and n>=18 and confidence>.52 and not setup:
+                info=max(info,75+min(5,terms)+min(4,cause))
+                cause=max(1,cause)
             if advice and cause and terms>=2 and n>=17:info+=5
             if cause and not (pay or advice or story or terms>=2):info-=15
             if confidence<.56:info-=9;joke-=9

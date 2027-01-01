@@ -5,7 +5,7 @@ using System.Windows.Forms;
 using System.Reflection;
 [assembly:AssemblyTitle("RUNA")]
 [assembly:AssemblyProduct("RUNA · Студия клипов")]
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("2.0.0.0")]
 class Launcher {
     [STAThread]
     static void Main(){

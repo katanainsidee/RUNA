@@ -135,6 +135,7 @@ def start(d,queued=False):
     s['feedback']=state.get('feedback',{})
     check=reviewer(d['remote']) if d.get('remote') else None
     j=begin('test' if test else 'analysis',src['name'])
+    j.queued=queued or not (test or check)
     j.started=time.time()
     if not queued and not test and not check:
         with lock:
@@ -142,6 +143,7 @@ def start(d,queued=False):
             commit()
         queued=True
     def worker():
+        error=None
         try:
             r=analyze(j,src,s,*(test or []),review=check)
             j.check()
@@ -154,14 +156,26 @@ def start(d,queued=False):
                     r['clips'].extend(kept)
                     state['results'][src['id']]=r;commit()
             j.message='Найдено клипов — '+str(len(r['clips']))
-            j.progress=100;j.status='done'
-        except Exception as e:fail(j,e)
+            j.progress=100
+        except Exception as e:
+            error=e
+            logging.exception('Analysis')
         finally:
-            if queued:
-                with lock:
-                    if state.get('queue') and state['queue'][0]['id']==src['id']:state['queue'].pop(0)
-                    commit()
+            with lock:
+                try:
+                    if queued:
+                        if state.get('queue') and state['queue'][0]['id']==src['id']:state['queue'].pop(0)
+                        commit()
+                except Exception as exc:error=exc
+                if error:fail(j,error)
+                else:j.status='done'
     threading.Thread(target=worker,daemon=True).start()
+
+def diagnostics():
+    import sqlite3
+    return dict(version='2.0 RC1',cores=os.cpu_count(),free=round(shutil.disk_usage(ROOT).free/2**30,1),
+                models=[name for name in ('turbo','small','meaning') if (ROOT/'models'/name).is_dir()],
+                ffmpeg=Path(FF).is_file(),sqlite=sqlite3.sqlite_version)
 
 def search(d):
     import sqlite3
@@ -193,13 +207,14 @@ def search(d):
 def action(op,d):
     global last
     last=time.time()
+    if op=='diagnostics':return diagnostics()
     if op=='search':return search(d)
     if op=='state':
         with lock:return dict(**state,defaults=DEFAULT,ws=wsport,exportPath=state.get('out') or str(ROOT/'Экспорт'))
     if op=='queue':queue(d);return {}
     if op=='clearQueue':
         with lock:
-            state['queue']=state.get('queue',[])[:1] if job.status=='running' and job.kind=='analysis' else []
+            state['queue']=state.get('queue',[])[:1] if job.status=='running' and getattr(job,'queued',False) else []
             commit()
         return {}
     if op=='cache':

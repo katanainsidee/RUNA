@@ -187,7 +187,7 @@ act.cover=()=>{
  };
  $('#headline').oninput=paint;paint()
 };
-act.copyPost=async()=>{await navigator.clipboard.writeText($('#headline').value+'\\n\\n'+$('#post').value);$('#post').select()};
+act.copyPost=async()=>{await navigator.clipboard.writeText($('#headline').value+'\n\n'+$('#post').value);$('#post').select()};
 act.saveCover=()=>{
  const link=document.createElement('a');link.download='RUNA-'+Math.floor(editor.t)+'.png';link.href=$('#poster').toDataURL();link.click()
 };
