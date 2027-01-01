@@ -69,9 +69,17 @@ function heading(r){
  let h=ws.slice(0,8).join(' ').replace(/ -/g,'-').replace(/[,.:]$/,'');
  return h?h[0].toUpperCase()+h.slice(1)+(ws.length>8?'…':''):cats[r.cat]
 }
+act.vote=id=>{
+ const r=row(id),v=db.feedback?.[id]||{};
+ modal('Оценить момент','<p>'+esc(r.reason)+'</p><select id="vote">'+opt([[0,'Без оценки'],[1,'Хороший момент'],[2,'Отличный момент'],[-1,'Неинтересно'],[-2,'Совсем не подходит']],v.vote||0)+'</select> <select id="because">'+opt(['Без причины','Обычная ситуация','Нет контекста','Повтор','Слишком длинно','Ошибка субтитров','Неудачные границы','Нет реакции'],v.reason)+'</select><p>Оценка влияет на похожие моменты при следующем анализе. Причина сохраняется для просмотра.</p>',btn('rate:'+id,'Сохранить','ok','primary'))
+};
+act.rate=id=>{
+ const r=row(id);db.feedback??={};db.feedback[id]={vote:+$('#vote').value,cat:r.cat,features:Object.keys(r.signals||{}).filter(k=>r.signals[k]),reason:$('#because').value};
+ persist('feedback');dialog.close();if(page==='clips')showClips()
+};
 function card(r){
  const edit=db.edits[r.id],l=edit?.start??r.start,b=edit?.end??r.end;
- return '<article class="card" data-act="edit:'+r.id+'" tabindex="0" title="'+esc(r.reason)+'"><div class="shot"><img loading="lazy" src="'+thumb(r.source,r.peak)+'"><div class="score">'+icon('star',15)+r.score+'</div><div class="runtime">'+tc(b-l)+'</div><span class="hoverplay" data-act="watch:'+r.id+'" title="Смотреть с начала">'+icon('play',22)+'</span></div><div class="body"><div class="meta">'+badge(r.cat)+'<small>'+tc(l)+' – '+tc(b)+'</small></div><h3>'+esc(heading(r))+'</h3><div class="cardbottom"><small>'+esc(srcOf(r.source)?.name||'')+'</small>'+btn('quick:'+r.id,'','down','plain','Экспортировать MP4')+'</div></div></article>'
+ return '<article class="card" data-act="edit:'+r.id+'" tabindex="0" title="'+esc(r.reason)+'"><div class="shot"><img loading="lazy" src="'+thumb(r.source,r.peak)+'"><div class="score">'+icon('star',15)+r.score+'</div><div class="runtime">'+tc(b-l)+'</div><span class="hoverplay" data-act="watch:'+r.id+'" title="Смотреть с начала">'+icon('play',22)+'</span></div><div class="body"><div class="meta">'+badge(r.cat)+'<small>'+tc(l)+' – '+tc(b)+'</small></div><h3>'+esc(heading(r))+'</h3><div class="cardbottom"><small>'+esc(srcOf(r.source)?.name||'')+'</small>'+btn('vote:'+r.id,db.feedback?.[r.id]?.vote>0?'♥':db.feedback?.[r.id]?.vote<0?'−':'♡','','plain','Оценить момент')+btn('quick:'+r.id,'','down','plain','Экспортировать MP4')+'</div></div></article>'
 }
 const empty=(text,desc,action)=>'<div class="empty">'+icon('clips',38)+'<h2>'+esc(text)+'</h2><p>'+esc(desc)+'</p>'+action+'</div>';
 function sourceSelect(){return '<select id="source">'+opt([['','Все записи'],...db.records.map(s=>[s.id,s.name])],source)+'</select>'}

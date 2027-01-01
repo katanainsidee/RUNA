@@ -132,12 +132,13 @@ def start(d,queued=False):
     if s['model'] not in ('turbo','small'):raise ValueError('Модель не найдена')
     for key in ('mic','game'):
         if not 0<=s[key]<len(src['audio']):s[key]=0
+    s['feedback']=state.get('feedback',{})
     check=reviewer(d['remote']) if d.get('remote') else None
     j=begin('test' if test else 'analysis',src['name'])
     j.started=time.time()
     if not queued and not test and not check:
         with lock:
-            state.setdefault('queue',[]).insert(0,dict(id=src['id'],name=src['name'],config=s,automatic=d.get('automatic',False)))
+            state.setdefault('queue',[]).insert(0,dict(id=src['id'],name=src['name'],config=d['config'],automatic=d.get('automatic',False)))
             commit()
         queued=True
     def worker():
@@ -205,7 +206,7 @@ def action(op,d):
             commit()
     elif op=='save':
         with lock:
-            for k in ('presets','edits','prefs','auto','folder'):
+            for k in ('presets','edits','prefs','auto','folder','feedback','labels'):
                 if k in d:
                     if k=='folder' and d[k]!='':raise ValueError()
                     state[k]=d[k]

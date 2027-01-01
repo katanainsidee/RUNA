@@ -221,9 +221,31 @@ class Context:
         event=max(L,min(R,self.a+peak/2))
         return dict(start=L,end=R,peak=round(event,3),focus=[round(float(self.v[peak,4]/384),3),round(float(self.v[peak,5]/216),3)],cat=cat,
             signals=signals,score=min(99,round(value)),reason=reason,quote=text,action=action,base=round(value,2))
+def personalize(rows,feedback):
+    samples=[v for v in feedback.values() if v.get('vote')]
+    for r in rows:
+        features={k for k,v in r['signals'].items() if v}
+        total=weight=0
+        for example in samples:
+            if example['cat']!=r['cat']:continue
+            other=set(example['features'])
+            sim=len(features & other)/max(1,len(features | other))
+            total+=sim*example['vote'];weight+=sim
+        adjustment=round(8*total/(3+weight))
+        if adjustment:
+            r['base']+=adjustment
+            r['score']=max(0,min(99,r['score']+adjustment))
+            r['reason']+=f' · по вашим оценкам {adjustment:+d}'
+
 def choose(rows,s):
     res=[]
-    for r in sorted(rows,key=lambda x:x['base']*s['weights'][x['cat']],reverse=True):
+    pool=sorted(rows,key=lambda x:x['base']*s['weights'][x['cat']],reverse=True)
+    # Competing categories get a chance only above the quality threshold.
+    first=[]
+    if s['limit']>=3 and pool:
+        for x in pool:
+            if x['score']>=s['threshold'] and x['base']*s['weights'][x['cat']]>=.8*pool[0]['base']*s['weights'][pool[0]['cat']] and all(y['cat']!=x['cat'] for y in first):first.append(x)
+    for r in first+pool:
         if r['score']<s['threshold'] or s['weights'][r['cat']]<=0:continue
         dup=False
         for o in res:
@@ -267,6 +289,7 @@ def analyze(job,src,s,a=0,b=None,review=None):
         if np.max(hp[:4])>.12 and np.median(hp[-4:])<.015 and not r['signals']['death']:
             r['base']-=10;r['score']=max(0,r['score']-10)
             r['signals']['death']=True
+    personalize(rows,s.get('feedback',{}))
     if review:rows=review(job,src,choose(rows,{**s,'threshold':45,'limit':min(18,s['limit']*2)}),W,s)
     job.report('Границы и повторы',98)
     clips=choose(rows,s)
