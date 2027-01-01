@@ -77,19 +77,39 @@ act.rate=id=>{
  const r=row(id);db.feedback??={};db.feedback[id]={vote:+$('#vote').value,cat:r.cat,features:Object.keys(r.signals||{}).filter(k=>r.signals[k]),reason:$('#because').value};
  persist('feedback');dialog.close();if(page==='clips')showClips()
 };
+let shelf='',batch=new Set();
+act.markClip=id=>{batch.has(id)?batch.delete(id):batch.add(id);showClips()};
+act.setLabel=id=>{
+ modal('Состояние клипа','<select id="tag">'+opt([['','Без метки'],'Избранное','Архив','Опубликовано','Корзина'],db.labels?.[id]||'')+'</select>',btn('saveLabel:'+id,'Сохранить','ok','primary'))
+};
+act.saveLabel=id=>{db.labels??={};if($('#tag').value)db.labels[id]=$('#tag').value;else delete db.labels[id];persist('labels');dialog.close();showClips()};
+act.batch=async()=>{
+ if(!batch.size)return toast('Выберите клипы галочками на карточках');
+ const ids=[...batch];if(!confirm('Экспортировать выбранные клипы ('+ids.length+')?'))return;
+ for(let id of ids){if(!row(id))continue;await act.quick(id);batch.delete(id)}
+};
+act.find=()=>{
+ modal('Поиск по расшифровкам','<input id="query" placeholder="Слова из стрима"><div id="hits"></div>',btn('search','Найти','talk','primary'));
+ $('#query').onkeydown=ev=>{if(ev.key==='Enter')act.search()};$('#query').focus()
+};
+act.search=async()=>{
+ const hits=await api('search',{text:$('#query').value});
+ $('#hits').innerHTML=hits.map(x=>'<button data-act="hit:'+x.id+':'+x.t+'">'+tc(x.t)+' · '+esc(srcOf(x.id)?.name)+'<br>'+esc(x.text)+'</button>').join('')||'<p>Совпадений нет</p>'
+};
+act.hit=(id,t)=>{dialog.close();act.test(id);$('#a').value=tc(Math.max(0,+t-6));$('#b').value=tc(Math.min(srcOf(id).duration,+t+32))};
 function card(r){
  const edit=db.edits[r.id],l=edit?.start??r.start,b=edit?.end??r.end;
- return '<article class="card" data-act="edit:'+r.id+'" tabindex="0" title="'+esc(r.reason)+'"><div class="shot"><img loading="lazy" src="'+thumb(r.source,r.peak)+'"><div class="score">'+icon('star',15)+r.score+'</div><div class="runtime">'+tc(b-l)+'</div><span class="hoverplay" data-act="watch:'+r.id+'" title="Смотреть с начала">'+icon('play',22)+'</span></div><div class="body"><div class="meta">'+badge(r.cat)+'<small>'+tc(l)+' – '+tc(b)+'</small></div><h3>'+esc(heading(r))+'</h3><div class="cardbottom"><small>'+esc(srcOf(r.source)?.name||'')+'</small>'+btn('vote:'+r.id,db.feedback?.[r.id]?.vote>0?'♥':db.feedback?.[r.id]?.vote<0?'−':'♡','','plain','Оценить момент')+btn('quick:'+r.id,'','down','plain','Экспортировать MP4')+'</div></div></article>'
+ return '<article class="card" data-act="edit:'+r.id+'" tabindex="0" title="'+esc(r.reason)+'"><div class="shot"><img loading="lazy" src="'+thumb(r.source,r.peak)+'"><div class="score">'+icon('star',15)+r.score+'</div><button class="pickclip '+(batch.has(r.id)?'picked':'')+'" title="Выбрать для экспорта" data-act="markClip:'+r.id+'">'+icon('ok',15)+'</button><div class="runtime">'+tc(b-l)+'</div><span class="hoverplay" data-act="watch:'+r.id+'" title="Смотреть с начала">'+icon('play',22)+'</span></div><div class="body"><div class="meta">'+badge(r.cat)+'<small>'+tc(l)+' – '+tc(b)+'</small></div><h3>'+esc(heading(r))+'</h3><div class="cardbottom"><small>'+esc(db.labels?.[r.id]||srcOf(r.source)?.name||'')+'</small>'+btn('setLabel:'+r.id,'','records','plain','Метка клипа')+''+btn('vote:'+r.id,db.feedback?.[r.id]?.vote>0?'♥':db.feedback?.[r.id]?.vote<0?'−':'♡','','plain','Оценить момент')+btn('quick:'+r.id,'','down','plain','Экспортировать MP4')+'</div></div></article>'
 }
 const empty=(text,desc,action)=>'<div class="empty">'+icon('clips',38)+'<h2>'+esc(text)+'</h2><p>'+esc(desc)+'</p>'+action+'</div>';
 function sourceSelect(){return '<select id="source">'+opt([['','Все записи'],...db.records.map(s=>[s.id,s.name])],source)+'</select>'}
 function showClips(){
- let selected=all().filter(r=>!source||r.source===source);
+ let selected=all().filter(r=>(!source||r.source===source)&&(shelf?db.labels?.[r.id]===shelf:!['Корзина','Архив'].includes(db.labels?.[r.id])));
  const sorted=selected.filter(r=>filter<0||filter===r.cat).sort((a,b)=>sort==='score'?b.score-a.score:a.start-b.start);
- main.innerHTML=title('Нарезки',sourceSelect()+importBtn())+
+ main.innerHTML=title('Нарезки',btn('find','','talk','','Поиск по речи')+btn('batch',String(batch.size),'down','','Экспортировать выбранные')+sourceSelect()+importBtn())+'<select id="shelf">'+opt([['','Активные'],'Избранное','Архив','Опубликовано','Корзина'],shelf)+'</select>'+
  '<div class="bar"><div class="tabs">'+['Все',...names].map((t,i)=>'<button data-act="filter:'+(i-1)+'" class="'+(filter===i-1?'active':'')+'">'+t+' <span>'+selected.filter(r=>!i||r.cat===i-1).length+'</span></button>').join('')+'</div><label class="sorting">'+icon('sort',16)+'<select id="sort">'+opt([['score','По оценке'],['time','По времени']],sort)+'</select></label></div>'+
  (sorted.length?'<div class="grid">'+sorted.map(card).join('')+'</div>':empty('Нет подходящих нарезок',selected.length?'Выберите другую категорию':'Добавьте запись и запустите анализ',btn('page:records','К записям','records','primary')));
- $('#source').onchange=e=>{source=e.target.value;showClips()};$('#sort').onchange=e=>{sort=e.target.value;showClips()}
+ $('#shelf').onchange=e=>{shelf=e.target.value;showClips()};$('#source').onchange=e=>{source=e.target.value;showClips()};$('#sort').onchange=e=>{sort=e.target.value;showClips()}
 }
 act.filter=x=>{filter=+x;showClips()};
 act.edit=async id=>{activeId=id;fromTest=id.startsWith('test-')||id.startsWith('cut-');await go('editor')};

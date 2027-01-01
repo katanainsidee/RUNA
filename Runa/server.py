@@ -163,9 +163,37 @@ def start(d,queued=False):
                     commit()
     threading.Thread(target=worker,daemon=True).start()
 
+def search(d):
+    import sqlite3
+    q=re.findall(r'\w+',d['text'].casefold())[:8]
+    if not q:return []
+    db=sqlite3.connect(DATA/'phrases.sqlite')
+    try:
+        db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS phrases USING fts5(source UNINDEXED, file UNINDEXED, stamp UNINDEXED, at UNINDEXED, text)")
+        ids=[]
+        for rec in state['records']:
+            ident=rec['id']
+            if not re.fullmatch('[a-f0-9]{16}',ident):continue
+            ids.append(ident)
+            for path in (DATA/ident).glob('ru*.aligned'):
+                stamp=str(path.stat().st_mtime_ns)
+                key=ident+'/'+path.name
+                if db.execute('SELECT 1 FROM phrases WHERE file=? AND stamp=? LIMIT 1',(key,stamp)).fetchone():continue
+                db.execute('DELETE FROM phrases WHERE file=?',(key,))
+                words=read(path)
+                db.executemany('INSERT INTO phrases VALUES(?,?,?,?,?)',[(ident,key,stamp,w['s'],' '.join(x['t'] for x in words[i:i+22])) for i,w in enumerate(words) if i%13==0])
+        db.commit()
+        hits=[]
+        for ident,t,text in db.execute('SELECT source,at,text FROM phrases WHERE phrases MATCH ? ORDER BY rank LIMIT 300',(' AND '.join('"'+x+'"*' for x in q),)):
+            if ident in ids and not any(h['id']==ident and abs(h['t']-t)<9 for h in hits):hits.append(dict(id=ident,t=t,text=text))
+            if len(hits)>=35:break
+        return hits
+    finally:db.close()
+
 def action(op,d):
     global last
     last=time.time()
+    if op=='search':return search(d)
     if op=='state':
         with lock:return dict(**state,defaults=DEFAULT,ws=wsport,exportPath=state.get('out') or str(ROOT/'Экспорт'))
     if op=='queue':queue(d);return {}
