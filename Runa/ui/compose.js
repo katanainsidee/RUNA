@@ -8,7 +8,7 @@ const defaults={
  cam:{...layer(80,90,920,490,[0,0,.26,.26],'cover',false),radius:30,border:4},
  embedded:false,camSource:'',camOffset:0,
  title:{mode:'phrase',censor:false,show:true,x:68,y:1180,w:838,h:170,size:72,font:'Arial Black',color:'#ffffff',active:'#c1f87d',stroke:9,line:'#101216',bounce:17,shift:0},
- zoom:7,fade:.18,trim:50,blur:36,dim:55,gameTrack:0,micTrack:0,gv:100,mv:100,width:1080,fps:60,quality:18
+ tracking:72,zoom:7,fade:.18,trim:50,blur:36,dim:55,gameTrack:0,micTrack:0,gv:100,mv:100,width:1080,fps:60,quality:18
 };
 function factory(){
  const full=copy(defaults),focus=copy(defaults),story=copy(defaults);
@@ -107,6 +107,14 @@ function composition(ctx,src,cam,t,r,c){
  }
  const dt=t-r.peak,zoom=1+c.zoom/100*Math.exp(-dt*dt/1.05);
  const f=(r.focus||[.5,.5]).map(x=>.5+(x-.5)*Math.min(1,(zoom-1)*8));
+ if(c.tracking&&r.track?.length&&c.game.fit==='cover'){
+    let u=clamp((t-r.track[0][0])*4,0,r.track.length-1),i=Math.floor(u);
+    const a=r.track[i],b=r.track[Math.min(i+1,r.track.length-1)];
+    for(let k=0;k<2;k++){
+      const target=(a[k+1]+(b[k+1]-a[k+1])*(u-i)-c.game.crop[k])/c.game.crop[k+2];
+      f[k]+=(clamp(target,.19,.81)-f[k])*c.tracking/100
+    }
+ }
  drawLayer(ctx,src,c.game,c,zoom,f);
  drawLayer(ctx,src,c.hud,c);
  drawLayer(ctx,src,c.belt,c);

@@ -2,6 +2,36 @@ from foundation import *
 import cv2
 cv2.setNumThreads(2)
 
+def follow(job,src,cache,r):
+    a,b=r['start'],r['end']
+    path=cache/f'camera2-{a}-{b}.json'
+    if path.exists():return read(path)
+    points=[]
+    center=np.array([.5,.5])
+    prev=center.copy()
+    # Find narrow saturated HP bars, excluding the HUD. Prefer continuous
+    # tracks surrounded by a dark border over isolated green spell particles.
+    with job.pipe(['-ss',a,'-threads',4,'-i',src['path'],'-t',b-a,'-an','-vf','fps=4,scale=768:432','-pix_fmt','bgr24','-f','rawvideo','-']) as pipe:
+        while buf:=pipe.read(768*432*3):
+            job.check()
+            if len(buf)!=768*432*3:break
+            frame=np.frombuffer(buf,np.uint8).reshape(432,768,3)
+            hsv=cv2.cvtColor(frame,cv2.COLOR_BGR2HSV)
+            binary=cv2.inRange(hsv,(31,132,142),(85,255,255))
+            binary=cv2.morphologyEx(binary,cv2.MORPH_CLOSE,np.ones((1,4),np.uint8))
+            options=[]
+            for x,y,w,h,area in cv2.connectedComponentsWithStats(binary)[2][1:]:
+                if not(27<y<339 and 11<=w<=52 and 2<=h<=7 and area>.54*w*h):continue
+                if np.mean(hsv[y+h:y+h+3,x:x+w,2])>115:continue
+                loc=np.array([(x+20)/768,(y+35)/432])
+                cost=np.linalg.norm(loc-prev)+.55*np.linalg.norm(loc-center)+max(0,30-w)*.008
+                if cost<.62:options.append((cost,loc))
+            target=min(options,key=lambda o:o[0])[1] if options else center
+            prev=prev+np.clip((target-prev)*(.46 if options else .13),-.055,.055)
+            points.append([round(a+len(points)*.25,3),*prev.round(4).tolist(),bool(options)])
+    save(path,points)
+    return points
+
 def scan(job,src,cache,a,b):
     path=cache/f'vision5-{a:.2f}-{b:.2f}.json'
     if path.exists():return read(path)

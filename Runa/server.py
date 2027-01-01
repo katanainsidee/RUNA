@@ -148,6 +148,10 @@ def start(d,queued=False):
             if test:j.test=r
             else:
                 with lock:
+                    previous=state['results'].get(src['id'],{}).get('clips',[])
+                    current={v['id'] for v in r['clips']}
+                    kept=[v for v in previous if v['id'] not in current and (v['id'] in state['edits'] or v['id'] in state.get('labels',{}))]
+                    r['clips'].extend(kept)
                     state['results'][src['id']]=r;commit()
             j.message='Найдено клипов — '+str(len(r['clips']))
             j.progress=100;j.status='done'

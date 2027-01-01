@@ -261,7 +261,7 @@ function renderInspector(){
    const tracks=e.s.audio.map((n,i)=>[i,(i+1)+' · '+n]);
    out=tracks.length?sel('gameTrack','Игра',tracks)+sel('micTrack','Микрофон',tracks)+ctrl('gv',c.gameTrack===c.micTrack?'Общая громкость, %':'Громкость игры, %',0,200)+(c.gameTrack!==c.micTrack?ctrl('mv','Громкость голоса, %',0,200):'<p>Одна дорожка. Раздельная регулировка доступна при разных источниках.</p>'):'<p>В записи нет аудио.</p>'
  }else if(k==='star'){
-   out=ctrl('zoom','Зум в момент события, %',0,38)+ctrl('fade','Затемнение на стыках, с',0,1,.05)+ctrl('trim','Удаление пауз, %',0,100)+'<p>Только тихие паузы в разборах, без активных сцен. В юморе и хайлайтах паузы сохраняются.</p>'+ctrl('blur','Размытие фона',0,90)+ctrl('dim','Затемнение фона',0,100)
+   out=ctrl('tracking','Слежение за HP, %',0,100)+'<p>Для новых хайлайтов в режиме «Заполнить область». Возможен переход к союзнику.</p>'+ctrl('zoom','Зум в момент события, %',0,38)+ctrl('fade','Затемнение на стыках, с',0,1,.05)+ctrl('trim','Удаление пауз, %',0,100)+'<p>Только тихие паузы в разборах, без активных сцен. В юморе и хайлайтах паузы сохраняются.</p>'+ctrl('blur','Размытие фона',0,90)+ctrl('dim','Затемнение фона',0,100)
  }else{
    out=sel('width','Размер',[[1080,'1080 × 1920'],[720,'720 × 1280'],[540,'540 × 960']])+sel('fps','FPS',[24,25,30,50,60])+sel('quality','Качество',[[10,'Компактное'],[18,'Высокое'],[32,'Максимум']])+btn('pick:out','Папка экспорта','records','wide')+'<p>'+esc(db.exportPath)+'</p>'
  }
@@ -296,7 +296,7 @@ function renderInspector(){
 }
 act.resetLayer=()=>{
  mark();const e=editor,k=e.selected;
- const keys={sound:['gameTrack','micTrack','gv','mv'],star:['zoom','fade','trim','blur','dim'],down:['fps','quality','width'],cam:['cam','camSource','embedded','camOffset']}[k]||[k];
+ const keys={sound:['gameTrack','micTrack','gv','mv'],star:['tracking','zoom','fade','trim','blur','dim'],down:['fps','quality','width'],cam:['cam','camSource','embedded','camOffset']}[k]||[k];
  for(const key of keys)e.c[key]=copy(defaults[key]);edited(true)
 };
 act.word=i=>{pause();seek(editor.r.words[i].s+.02)};

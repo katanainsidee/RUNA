@@ -1,6 +1,6 @@
 from foundation import *
 import re,collections,math,bisect
-from features import sound,scan
+from features import sound,scan,follow
 from speech import transcribe,normalize_words
 from meaning import similarities
 
@@ -298,6 +298,8 @@ def analyze(job,src,s,a=0,b=None,review=None):
         r['source']=src['id']
         r['words']=[w for w in W if r['start']-45<w['s']<r['end']+45]
         r['quiet']=[]
+        r['wave']=[round(float(v),1) for v in ctx.raw[ctx.at(r['start'],r['end'])]]
+        r['track']=follow(job,src,cache,r) if r['cat']==0 else []
         for l,h in ctx.gaps:
             if r['start']-10<l<h<r['end']+10 and h-l>1.55:
                 gap=ctx.at(l+.4,h-.4)
